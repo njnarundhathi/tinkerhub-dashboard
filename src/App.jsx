@@ -4,7 +4,7 @@ import {
   PieChart, Pie, Cell,
 } from "recharts";
 
-// ── Seed data (shown instantly in preview; refresh overwrites with live data) ──
+// ── Seed data ─────────────────────────────────────────────────────────────────
 const SEED = {
   all: {
     total: 339, totalUniqueCampuses: 110,
@@ -24,7 +24,6 @@ const SEED = {
   },
 };
 
-// ── Palette ───────────────────────────────────────────────────────────────────
 const C = {
   eng:"#3b82f6", arts:"#f59e0b", poly:"#10b981", other:"#8b5cf6",
   male:"#60a5fa", female:"#f472b6", accent:"#3b82f6",
@@ -32,7 +31,18 @@ const C = {
 };
 const TYPE_COLORS = { Engineering:C.eng, "Arts & Science":C.arts, Polytechnic:C.poly, Other:C.other };
 
-// ── Process raw Airtable records ─────────────────────────────────────────────
+// ── Responsive hook ───────────────────────────────────────────────────────────
+function useIsMobile() {
+  const [isMobile, setIsMobile] = useState(window.innerWidth < 640);
+  useEffect(() => {
+    const handler = () => setIsMobile(window.innerWidth < 640);
+    window.addEventListener("resize", handler);
+    return () => window.removeEventListener("resize", handler);
+  }, []);
+  return isMobile;
+}
+
+// ── Process records ───────────────────────────────────────────────────────────
 function processRecords(records) {
   const processed = records.map(r => {
     const f = r.cellValuesByFieldId || {};
@@ -59,27 +69,20 @@ function processRecords(records) {
   return { all:compute(processed), selected:compute(processed.filter(r=>r.selected)) };
 }
 
-// ── Fetch via Anthropic API + Airtable MCP ────────────────────────────────────
+// ── Fetch live data ───────────────────────────────────────────────────────────
 async function fetchLiveData() {
-  // In claude.ai preview this will fail (CORS) — that's fine, seed data shows instead.
-  // On Vercel this hits /api/anthropic proxy. Locally it hits the API directly.
-  const url = typeof window !== "undefined" && window.location.hostname !== "localhost"
+  const url = typeof window !== "undefined" && !window.location.hostname.includes("claude.ai")
     ? "/api/anthropic"
     : "https://api.anthropic.com/v1/messages";
-
   const headers = { "Content-Type": "application/json" };
-  // Only add auth headers when hitting the API directly (local dev)
   if (url.includes("anthropic.com")) {
     headers["anthropic-version"] = "2023-06-01";
     headers["anthropic-beta"]    = "mcp-client-2025-04-04";
   }
-
   const resp = await fetch(url, {
-    method: "POST",
-    headers,
+    method: "POST", headers,
     body: JSON.stringify({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 1000,
+      model: "claude-sonnet-4-20250514", max_tokens: 1000,
       system: "You are a data fetcher. Use MCP tools as instructed and return only what is asked.",
       messages: [{ role:"user", content:`Use the Airtable MCP list_records_for_table tool with these exact parameters:
 - baseId: "appdFV7VvqOIlQ36v"
@@ -90,10 +93,8 @@ Call the tool now and return only the raw JSON result from the tool with no comm
       mcp_servers: [{ type:"url", url:"https://mcp.airtable.com/mcp", name:"airtable-mcp" }],
     }),
   });
-
   if (!resp.ok) { const b=await resp.text(); throw new Error(`API ${resp.status}: ${b.slice(0,200)}`); }
   const apiData = await resp.json();
-
   for (const block of apiData.content||[]) {
     if (block.type==="mcp_tool_result") {
       for (const inner of block.content||[]) {
@@ -110,66 +111,68 @@ Call the tool now and return only the raw JSON result from the tool with no comm
   throw new Error("Could not find Airtable records in API response.");
 }
 
-// ── UI helpers ────────────────────────────────────────────────────────────────
+// ── UI Components ─────────────────────────────────────────────────────────────
 function StatCard({ label, value, sub, color }) {
   return (
-    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:16, padding:"20px 24px", flex:1, minWidth:150 }}>
-      <div style={{ fontSize:11, color:C.muted, fontFamily:"'Space Mono',monospace", textTransform:"uppercase", letterSpacing:1 }}>{label}</div>
-      <div style={{ fontSize:38, fontWeight:800, color:color||C.text, lineHeight:1.1, marginTop:6 }}>{value}</div>
-      {sub && <div style={{ fontSize:11, color:C.muted, marginTop:4 }}>{sub}</div>}
+    <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:14, padding:"16px 18px", flex:1, minWidth:130 }}>
+      <div style={{ fontSize:10, color:C.muted, fontFamily:"'Space Mono',monospace", textTransform:"uppercase", letterSpacing:1 }}>{label}</div>
+      <div style={{ fontSize:32, fontWeight:800, color:color||C.text, lineHeight:1.1, marginTop:5 }}>{value}</div>
+      {sub && <div style={{ fontSize:10, color:C.muted, marginTop:3 }}>{sub}</div>}
     </div>
   );
 }
 
 function SectionTitle({ children }) {
   return (
-    <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:14 }}>
-      <div style={{ width:4, height:18, background:C.accent, borderRadius:4 }} />
-      <h3 style={{ margin:0, fontSize:13, fontWeight:700, color:C.text, textTransform:"uppercase", letterSpacing:1 }}>{children}</h3>
+    <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:12 }}>
+      <div style={{ width:3, height:16, background:C.accent, borderRadius:4 }} />
+      <h3 style={{ margin:0, fontSize:12, fontWeight:700, color:C.text, textTransform:"uppercase", letterSpacing:1 }}>{children}</h3>
     </div>
   );
 }
 
 function Card({ children, style:s={} }) {
-  return <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:16, padding:18, ...s }}>{children}</div>;
+  return <div style={{ background:C.card, border:`1px solid ${C.border}`, borderRadius:14, padding:14, ...s }}>{children}</div>;
 }
 
 const CustomTooltip = ({ active, payload, label }) => {
   if (!active||!payload?.length) return null;
   return (
-    <div style={{ background:"#0f172a", border:`1px solid ${C.border}`, borderRadius:10, padding:"10px 14px", fontSize:13, color:C.text }}>
-      <div style={{ fontWeight:700, marginBottom:6, color:C.muted }}>{label}</div>
+    <div style={{ background:"#0f172a", border:`1px solid ${C.border}`, borderRadius:8, padding:"8px 12px", fontSize:12, color:C.text }}>
+      <div style={{ fontWeight:700, marginBottom:4, color:C.muted }}>{label}</div>
       {payload.map((p,i)=><div key={i} style={{ color:p.fill, marginBottom:2 }}>{p.name}: <b>{p.value}</b></div>)}
     </div>
   );
 };
 
-function DistrictBar({ data }) {
+function DistrictBar({ data, isMobile }) {
   const chartData = Object.entries(data.dist).sort((a,b)=>b[1]-a[1])
-    .map(([name,count])=>({ name:name.length>8?name.slice(0,8)+"…":name, count }));
+    .map(([name,count])=>({ name:name.length>6?name.slice(0,6)+"…":name, count }));
   return (
-    <ResponsiveContainer width="100%" height={250}>
-      <BarChart data={chartData} margin={{ top:5, right:10, left:-15, bottom:30 }}>
-        <XAxis dataKey="name" tick={{ fontSize:10, fill:C.muted }} angle={-35} textAnchor="end" interval={0} />
-        <YAxis tick={{ fontSize:11, fill:C.muted }} />
+    <ResponsiveContainer width="100%" height={isMobile ? 200 : 240}>
+      <BarChart data={chartData} margin={{ top:5, right:5, left:-20, bottom:isMobile?40:30 }}>
+        <XAxis dataKey="name" tick={{ fontSize:isMobile?8:10, fill:C.muted }} angle={-40} textAnchor="end" interval={0} />
+        <YAxis tick={{ fontSize:10, fill:C.muted }} />
         <Tooltip content={<CustomTooltip />} cursor={{ fill:"rgba(255,255,255,0.04)" }} />
-        <Bar dataKey="count" name="Applications" fill={C.accent} radius={[4,4,0,0]} />
+        <Bar dataKey="count" name="Applications" fill={C.accent} radius={[3,3,0,0]} />
       </BarChart>
     </ResponsiveContainer>
   );
 }
 
-function GenderDonut({ data }) {
+function GenderDonut({ data, isMobile }) {
   const chartData = Object.entries(data.gender).map(([name,value])=>({name,value}));
   const total = chartData.reduce((s,d)=>s+d.value,0);
+  const size = isMobile ? 110 : 130;
+  const r1 = isMobile ? 30 : 38, r2 = isMobile ? 48 : 56;
   return (
-    <div style={{ display:"flex", alignItems:"center", gap:16 }}>
-      <PieChart width={130} height={130}>
-        <Pie data={chartData} cx={60} cy={60} innerRadius={38} outerRadius={56} dataKey="value" strokeWidth={0}>
+    <div style={{ display:"flex", alignItems:"center", gap:12, flexWrap:"wrap" }}>
+      <PieChart width={size} height={size}>
+        <Pie data={chartData} cx={size/2-5} cy={size/2} innerRadius={r1} outerRadius={r2} dataKey="value" strokeWidth={0}>
           {chartData.map(e=><Cell key={e.name} fill={e.name==="Male"?C.male:C.female}/>)}
         </Pie>
       </PieChart>
-      <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+      <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
         {chartData.map(d=>(
           <div key={d.name} style={{ display:"flex", alignItems:"center", gap:8 }}>
             <div style={{ width:10, height:10, borderRadius:2, background:d.name==="Male"?C.male:C.female }}/>
@@ -183,23 +186,24 @@ function GenderDonut({ data }) {
   );
 }
 
-function TypePieChart({ data }) {
+function TypePieChart({ data, isMobile }) {
   const chartData = Object.entries(data.type).map(([name,value])=>({name,value}));
   const total = chartData.reduce((s,d)=>s+d.value,0);
+  const size = isMobile ? 120 : 150;
   return (
-    <div style={{ display:"flex", alignItems:"center", gap:16, flexWrap:"wrap" }}>
-      <PieChart width={150} height={150}>
-        <Pie data={chartData} cx={70} cy={70} innerRadius={36} outerRadius={62} dataKey="value" strokeWidth={2} stroke={C.bg}>
+    <div style={{ display:"flex", alignItems:"center", gap:12, flexWrap:"wrap" }}>
+      <PieChart width={size} height={size}>
+        <Pie data={chartData} cx={size/2-5} cy={size/2} innerRadius={size*0.24} outerRadius={size*0.42} dataKey="value" strokeWidth={2} stroke={C.bg}>
           {chartData.map(e=><Cell key={e.name} fill={TYPE_COLORS[e.name]||C.other}/>)}
         </Pie>
       </PieChart>
-      <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+      <div style={{ display:"flex", flexDirection:"column", gap:6 }}>
         {chartData.map(d=>(
-          <div key={d.name} style={{ display:"flex", alignItems:"center", gap:7 }}>
-            <div style={{ width:10, height:10, borderRadius:2, background:TYPE_COLORS[d.name]||C.other }}/>
-            <span style={{ fontSize:12, color:C.muted }}>{d.name}</span>
-            <span style={{ fontSize:13, fontWeight:700, color:C.text }}>{d.value}</span>
-            <span style={{ fontSize:11, color:C.muted }}>({total>0?Math.round(d.value/total*100):0}%)</span>
+          <div key={d.name} style={{ display:"flex", alignItems:"center", gap:6 }}>
+            <div style={{ width:9, height:9, borderRadius:2, background:TYPE_COLORS[d.name]||C.other }}/>
+            <span style={{ fontSize:11, color:C.muted }}>{d.name}</span>
+            <span style={{ fontSize:12, fontWeight:700, color:C.text }}>{d.value}</span>
+            <span style={{ fontSize:10, color:C.muted }}>({total>0?Math.round(d.value/total*100):0}%)</span>
           </div>
         ))}
       </div>
@@ -207,24 +211,24 @@ function TypePieChart({ data }) {
   );
 }
 
-function TypeByDistrictChart({ data }) {
+function TypeByDistrictChart({ data, isMobile }) {
   const chartData = Object.entries(data.typeByDist)
     .sort((a,b)=>Object.values(b[1]).reduce((s,v)=>s+v,0)-Object.values(a[1]).reduce((s,v)=>s+v,0))
     .map(([name,types])=>({
-      name:name.length>10?name.slice(0,10)+"…":name,
+      name:name.length>7?name.slice(0,7)+"…":name,
       Engineering:types.Engineering||0, "Arts & Science":types["Arts & Science"]||0,
       Polytechnic:types.Polytechnic||0, Other:types.Other||0,
     }));
   return (
-    <ResponsiveContainer width="100%" height={250}>
-      <BarChart data={chartData} margin={{ top:5, right:10, left:-15, bottom:35 }}>
-        <XAxis dataKey="name" tick={{ fontSize:9, fill:C.muted }} angle={-40} textAnchor="end" interval={0} />
-        <YAxis tick={{ fontSize:11, fill:C.muted }} />
+    <ResponsiveContainer width="100%" height={isMobile ? 200 : 240}>
+      <BarChart data={chartData} margin={{ top:5, right:5, left:-20, bottom:isMobile?40:35 }}>
+        <XAxis dataKey="name" tick={{ fontSize:isMobile?8:9, fill:C.muted }} angle={-40} textAnchor="end" interval={0} />
+        <YAxis tick={{ fontSize:10, fill:C.muted }} />
         <Tooltip content={<CustomTooltip />} cursor={{ fill:"rgba(255,255,255,0.04)" }} />
         <Bar dataKey="Engineering"    stackId="a" fill={C.eng} />
         <Bar dataKey="Arts & Science" stackId="a" fill={C.arts} />
         <Bar dataKey="Polytechnic"    stackId="a" fill={C.poly} />
-        <Bar dataKey="Other"          stackId="a" fill={C.other} radius={[4,4,0,0]} />
+        <Bar dataKey="Other"          stackId="a" fill={C.other} radius={[3,3,0,0]} />
       </BarChart>
     </ResponsiveContainer>
   );
@@ -235,24 +239,24 @@ function UniqueCampusesTable({ data }) {
     .map(([dist,count])=>({dist,count,apps:data.dist[dist]||0}));
   const max = Math.max(...rows.map(r=>r.count),1);
   return (
-    <div style={{ overflowY:"auto", maxHeight:270 }}>
-      <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13 }}>
+    <div style={{ overflowY:"auto", maxHeight:260 }}>
+      <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12 }}>
         <thead>
-          <tr>{["District","Unique Campuses","Apps"].map(h=>(
-            <th key={h} style={{ textAlign:"left", padding:"6px 8px", color:C.muted, fontWeight:600, fontSize:10, textTransform:"uppercase", letterSpacing:0.5, borderBottom:`1px solid ${C.border}` }}>{h}</th>
+          <tr>{["District","Campuses","Apps"].map(h=>(
+            <th key={h} style={{ textAlign:"left", padding:"5px 6px", color:C.muted, fontWeight:600, fontSize:9, textTransform:"uppercase", letterSpacing:0.5, borderBottom:`1px solid ${C.border}` }}>{h}</th>
           ))}</tr>
         </thead>
         <tbody>
           {rows.map((r,i)=>(
             <tr key={r.dist} style={{ background:i%2===0?"rgba(255,255,255,0.02)":"transparent" }}>
-              <td style={{ padding:"6px 8px", color:C.text, fontWeight:500 }}>{r.dist}</td>
-              <td style={{ padding:"6px 8px" }}>
-                <div style={{ display:"flex", alignItems:"center", gap:7 }}>
-                  <div style={{ height:5, width:Math.round((r.count/max)*70), background:C.accent, borderRadius:3 }}/>
-                  <span style={{ color:C.text, fontWeight:700 }}>{r.count}</span>
+              <td style={{ padding:"5px 6px", color:C.text, fontWeight:500, fontSize:12 }}>{r.dist}</td>
+              <td style={{ padding:"5px 6px" }}>
+                <div style={{ display:"flex", alignItems:"center", gap:5 }}>
+                  <div style={{ height:4, width:Math.round((r.count/max)*50), background:C.accent, borderRadius:2 }}/>
+                  <span style={{ color:C.text, fontWeight:700, fontSize:12 }}>{r.count}</span>
                 </div>
               </td>
-              <td style={{ padding:"6px 8px", color:C.muted }}>{r.apps}</td>
+              <td style={{ padding:"5px 6px", color:C.muted, fontSize:12 }}>{r.apps}</td>
             </tr>
           ))}
         </tbody>
@@ -261,35 +265,45 @@ function UniqueCampusesTable({ data }) {
   );
 }
 
-function DashboardPage({ data, isSelected, isLive }) {
+function DashboardPage({ data, isSelected, isMobile }) {
   const maleCount=data.gender?.Male||0, femaleCount=data.gender?.Female||0, genderTotal=maleCount+femaleCount;
+  const grid1col = { display:"grid", gridTemplateColumns:"1fr", gap:12 };
+  const grid2col = { display:"grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap:14 };
   return (
-    <div style={{ display:"flex", flexDirection:"column", gap:18 }}>
-      <div style={{ display:"flex", gap:12, flexWrap:"wrap" }}>
-        <StatCard label="Total Applications" value={data.total.toLocaleString()} color={isSelected?"#34d399":C.accent}/>
-        <StatCard label="Districts" value={Object.keys(data.dist).length} sub="across Kerala"/>
-        <StatCard label="Unique Campuses" value={data.totalUniqueCampuses} sub="total across state"/>
-        <StatCard label="Gender Ratio" value={genderTotal>0?`${Math.round(maleCount/genderTotal*100)}:${Math.round(femaleCount/genderTotal*100)}`:"—"} sub="M : F"/>
+    <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
+
+      {/* KPI cards — 2x2 on mobile, 4 in a row on desktop */}
+      <div style={{ display:"grid", gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(4,1fr)", gap:10 }}>
+        <StatCard label="Applications" value={data.total.toLocaleString()} color={isSelected?"#34d399":C.accent}/>
+        <StatCard label="Districts" value={Object.keys(data.dist).length} sub="Kerala"/>
+        <StatCard label="Campuses" value={data.totalUniqueCampuses} sub="unique"/>
+        <StatCard label="M:F Ratio" value={genderTotal>0?`${Math.round(maleCount/genderTotal*100)}:${Math.round(femaleCount/genderTotal*100)}`:"—"} sub="gender"/>
       </div>
-      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
-        <Card><SectionTitle>Applications by District</SectionTitle><DistrictBar data={data}/></Card>
+
+      {/* District bar + Campuses table */}
+      <div style={grid2col}>
+        <Card><SectionTitle>Applications by District</SectionTitle><DistrictBar data={data} isMobile={isMobile}/></Card>
         <Card><SectionTitle>Unique Campuses by District</SectionTitle><UniqueCampusesTable data={data}/></Card>
       </div>
-      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16 }}>
-        <Card><SectionTitle>College Type Split</SectionTitle><TypePieChart data={data}/></Card>
-        <Card><SectionTitle>Gender Split</SectionTitle><GenderDonut data={data}/></Card>
+
+      {/* Type pie + Gender donut */}
+      <div style={grid2col}>
+        <Card><SectionTitle>College Type Split</SectionTitle><TypePieChart data={data} isMobile={isMobile}/></Card>
+        <Card><SectionTitle>Gender Split</SectionTitle><GenderDonut data={data} isMobile={isMobile}/></Card>
       </div>
+
+      {/* Type by district stacked bar */}
       <Card>
-        <SectionTitle>College Type Split by District</SectionTitle>
-        <div style={{ display:"flex", gap:14, marginBottom:10, flexWrap:"wrap" }}>
+        <SectionTitle>College Type by District</SectionTitle>
+        <div style={{ display:"flex", gap:12, marginBottom:8, flexWrap:"wrap" }}>
           {Object.entries(TYPE_COLORS).map(([k,v])=>(
-            <div key={k} style={{ display:"flex", alignItems:"center", gap:5, fontSize:11 }}>
-              <div style={{ width:9, height:9, borderRadius:2, background:v }}/>
+            <div key={k} style={{ display:"flex", alignItems:"center", gap:4, fontSize:10 }}>
+              <div style={{ width:8, height:8, borderRadius:2, background:v }}/>
               <span style={{ color:C.muted }}>{k}</span>
             </div>
           ))}
         </div>
-        <TypeByDistrictChart data={data}/>
+        <TypeByDistrictChart data={data} isMobile={isMobile}/>
       </Card>
     </div>
   );
@@ -297,8 +311,9 @@ function DashboardPage({ data, isSelected, isLive }) {
 
 // ── Main App ──────────────────────────────────────────────────────────────────
 export default function App() {
+  const isMobile = useIsMobile();
   const [tab, setTab]                 = useState("selected");
-  const [liveData, setLiveData]       = useState(SEED);      // ← seed shown immediately
+  const [liveData, setLiveData]       = useState(SEED);
   const [isLive, setIsLive]           = useState(false);
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState(null);
@@ -308,103 +323,99 @@ export default function App() {
     setLoading(true); setError(null);
     try {
       const result = await fetchLiveData();
-      setLiveData(result);
-      setIsLive(true);
-      setLastUpdated(new Date());
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
+      setLiveData(result); setIsLive(true); setLastUpdated(new Date());
+    } catch(e) { setError(e.message); }
+    finally    { setLoading(false); }
   }, []);
 
   const data       = tab === "selected" ? liveData.selected : liveData.all;
   const isSelected = tab === "selected";
+  const pad        = isMobile ? "0 12px" : "0 22px";
 
   return (
     <div style={{ background:C.bg, minHeight:"100vh", color:C.text, paddingBottom:40, fontFamily:"'Sora',sans-serif" }}>
       <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
-      <style>{`@keyframes spin{to{transform:rotate(360deg)}} * {box-sizing:border-box}`}</style>
+      <style>{`@keyframes spin{to{transform:rotate(360deg)}} *{box-sizing:border-box} body{margin:0}`}</style>
 
       {/* ── Header ── */}
-      <div style={{ background:C.card, borderBottom:`1px solid ${C.border}`, padding:"13px 22px", display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:10 }}>
-        <div style={{ display:"flex", alignItems:"center", gap:10 }}>
-          <div style={{ width:32, height:32, borderRadius:8, background:"linear-gradient(135deg,#3b82f6,#06b6d4)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:16 }}>⚡</div>
-          <div>
-            <div style={{ fontSize:16, fontWeight:800, letterSpacing:-0.5 }}>TinkerHub Campus 26–27</div>
-            <div style={{ fontSize:10, color:C.muted, fontFamily:"'Space Mono',monospace" }}>Campus Applications Dashboard</div>
+      <div style={{ background:C.card, borderBottom:`1px solid ${C.border}`, padding: isMobile ? "12px" : "13px 22px" }}>
+        {/* Top row: logo + refresh */}
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom: isMobile ? 10 : 0 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+            <div style={{ width:30, height:30, borderRadius:8, background:"linear-gradient(135deg,#3b82f6,#06b6d4)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:15, flexShrink:0 }}>⚡</div>
+            <div>
+              <div style={{ fontSize: isMobile?13:16, fontWeight:800, letterSpacing:-0.5 }}>TinkerHub Campus 26–27</div>
+              <div style={{ fontSize:9, color:C.muted, fontFamily:"'Space Mono',monospace" }}>Applications Dashboard</div>
+            </div>
           </div>
-        </div>
-
-        <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
-          {/* Tabs */}
-          <div style={{ display:"flex", background:"#0f172a", borderRadius:11, padding:3, gap:3, border:`1px solid ${C.border}` }}>
-            {[
-              { key:"selected", label:"✅ Selected for Camp", count:liveData.selected?.total },
-              { key:"all",      label:"📋 All Applications",  count:liveData.all?.total },
-            ].map(t=>(
-              <button key={t.key} onClick={()=>setTab(t.key)} style={{
-                padding:"6px 14px", borderRadius:8, border:"none", cursor:"pointer",
-                fontFamily:"'Sora',sans-serif", fontWeight:600, fontSize:12,
-                background:tab===t.key?(t.key==="selected"?"#059669":"#3b82f6"):"transparent",
-                color:tab===t.key?"#fff":C.muted, transition:"all 0.2s",
-              }}>
-                {t.label} <span style={{ opacity:0.75, fontSize:11 }}>({t.count??'…'})</span>
-              </button>
-            ))}
-          </div>
-
-          {/* Refresh */}
           <button onClick={refresh} disabled={loading} style={{
-            display:"flex", alignItems:"center", gap:6, padding:"7px 16px",
+            display:"flex", alignItems:"center", gap:5, padding: isMobile?"6px 12px":"7px 16px",
             borderRadius:9, border:`1px solid ${loading?C.border:"rgba(59,130,246,0.5)"}`,
             background:loading?"transparent":"rgba(59,130,246,0.12)",
             color:loading?C.muted:"#60a5fa",
             cursor:loading?"not-allowed":"pointer",
-            fontFamily:"'Sora',sans-serif", fontWeight:600, fontSize:13, transition:"all 0.2s",
+            fontFamily:"'Sora',sans-serif", fontWeight:600, fontSize: isMobile?12:13,
           }}>
-            <span style={{ display:"inline-block", animation:loading?"spin 0.7s linear infinite":"none", fontSize:17, lineHeight:1 }}>↻</span>
-            {loading?"Refreshing…":"Refresh"}
+            <span style={{ display:"inline-block", animation:loading?"spin 0.7s linear infinite":"none", fontSize:16, lineHeight:1 }}>↻</span>
+            {loading?"…":"Refresh"}
           </button>
+        </div>
+
+        {/* Tab switcher — full width on mobile */}
+        <div style={{ display:"flex", background:"#0f172a", borderRadius:10, padding:3, gap:3, border:`1px solid ${C.border}`, marginTop: isMobile?0:10, width: isMobile?"100%":"fit-content" }}>
+          {[
+            { key:"selected", label: isMobile?"✅ Selected":"✅ Selected for Camp", count:liveData.selected?.total },
+            { key:"all",      label: isMobile?"📋 All":"📋 All Applications",  count:liveData.all?.total },
+          ].map(t=>(
+            <button key={t.key} onClick={()=>setTab(t.key)} style={{
+              flex: isMobile?1:undefined,
+              padding: isMobile?"8px 10px":"6px 14px", borderRadius:8, border:"none", cursor:"pointer",
+              fontFamily:"'Sora',sans-serif", fontWeight:600, fontSize: isMobile?12:12,
+              background:tab===t.key?(t.key==="selected"?"#059669":"#3b82f6"):"transparent",
+              color:tab===t.key?"#fff":C.muted, transition:"all 0.2s", textAlign:"center",
+            }}>
+              {t.label} <span style={{ opacity:0.75, fontSize:10 }}>({t.count??'…'})</span>
+            </button>
+          ))}
         </div>
       </div>
 
       {/* ── Status bar ── */}
-      <div style={{ padding:"10px 22px 0", display:"flex", alignItems:"center", gap:10, flexWrap:"wrap" }}>
+      <div style={{ padding:`8px ${isMobile?"12px":"22px"} 0`, display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
         <span style={{
-          display:"inline-flex", alignItems:"center", gap:6,
+          display:"inline-flex", alignItems:"center", gap:5,
           background:isSelected?"rgba(16,185,129,0.12)":"rgba(59,130,246,0.12)",
           color:isSelected?"#34d399":"#60a5fa",
           border:`1px solid ${isSelected?"rgba(16,185,129,0.3)":"rgba(59,130,246,0.3)"}`,
-          borderRadius:100, padding:"4px 14px", fontSize:12, fontWeight:600,
+          borderRadius:100, padding:"3px 12px", fontSize: isMobile?11:12, fontWeight:600,
         }}>
-          <span style={{ width:6, height:6, borderRadius:"50%", background:"currentColor" }}/>
-          {isSelected?`${data.total} candidates selected for Selection Camp`:`${data.total} total applications received`}
+          <span style={{ width:5, height:5, borderRadius:"50%", background:"currentColor" }}/>
+          {isSelected?`${data.total} selected for camp`:`${data.total} total applications`}
         </span>
-        <span style={{ fontSize:11, color:C.muted, fontFamily:"'Space Mono',monospace" }}>
-          {isLive ? `● Live · ${lastUpdated?.toLocaleTimeString()}` : "● Cached data · click Refresh for live"}
+        <span style={{ fontSize:10, color:C.muted, fontFamily:"'Space Mono',monospace" }}>
+          {isLive?`● Live · ${lastUpdated?.toLocaleTimeString()}`:"● Cached · tap Refresh for live"}
         </span>
       </div>
 
-      {/* ── Error banner ── */}
+      {/* ── Error ── */}
       {error && !loading && (
-        <div style={{ margin:"10px 22px 0", background:"rgba(239,68,68,0.1)", border:"1px solid rgba(239,68,68,0.3)", borderRadius:12, padding:"12px 16px", color:"#fca5a5", display:"flex", alignItems:"center", justifyContent:"space-between", gap:10, flexWrap:"wrap" }}>
-          <span style={{ fontSize:13 }}>⚠️ Live refresh failed — showing cached data. <span style={{ color:C.muted, fontSize:12 }}>{error.slice(0,120)}</span></span>
-          <button onClick={refresh} style={{ padding:"5px 12px", borderRadius:7, border:"none", background:"rgba(239,68,68,0.2)", color:"#fca5a5", cursor:"pointer", fontSize:12, fontWeight:600 }}>Retry</button>
+        <div style={{ margin:`8px ${isMobile?"12px":"22px"} 0`, background:"rgba(239,68,68,0.1)", border:"1px solid rgba(239,68,68,0.3)", borderRadius:10, padding:"10px 14px", color:"#fca5a5", display:"flex", alignItems:"center", justifyContent:"space-between", gap:8, flexWrap:"wrap" }}>
+          <span style={{ fontSize:12 }}>⚠️ Refresh failed — showing cached data.</span>
+          <button onClick={refresh} style={{ padding:"4px 10px", borderRadius:6, border:"none", background:"rgba(239,68,68,0.2)", color:"#fca5a5", cursor:"pointer", fontSize:11, fontWeight:600 }}>Retry</button>
         </div>
       )}
 
-      {/* ── Loading overlay ── */}
+      {/* ── Loading ── */}
       {loading && (
-        <div style={{ margin:"10px 22px 0", display:"flex", alignItems:"center", gap:10, color:C.muted, fontSize:13 }}>
-          <div style={{ width:16, height:16, borderRadius:"50%", border:`2px solid ${C.border}`, borderTopColor:C.accent, animation:"spin 0.7s linear infinite" }}/>
+        <div style={{ margin:`8px ${isMobile?"12px":"22px"} 0`, display:"flex", alignItems:"center", gap:8, color:C.muted, fontSize:12 }}>
+          <div style={{ width:14, height:14, borderRadius:"50%", border:`2px solid ${C.border}`, borderTopColor:C.accent, animation:"spin 0.7s linear infinite" }}/>
           Fetching latest data from Airtable…
         </div>
       )}
 
       {/* ── Dashboard ── */}
-      <div style={{ padding:"14px 22px 0", opacity:loading?0.5:1, transition:"opacity 0.3s" }}>
-        <DashboardPage data={data} isSelected={isSelected} isLive={isLive}/>
+      <div style={{ padding:`12px ${isMobile?"12px":"22px"} 0`, opacity:loading?0.5:1, transition:"opacity 0.3s" }}>
+        <DashboardPage data={data} isSelected={isSelected} isMobile={isMobile}/>
       </div>
     </div>
   );
